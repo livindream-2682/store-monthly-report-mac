@@ -1,0 +1,64 @@
+name: Build and Publish Mac App
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: arm64
+
+      - name: Install build dependencies
+        run: python -m pip install 'openpyxl==3.1.5' 'pyinstaller==6.22.3'
+
+      - name: Verify architecture
+        run: python -c "import platform; assert platform.machine() == 'arm64', platform.machine()"
+
+      - name: Build Mac app
+        run: >-
+          python -m PyInstaller --noconfirm --clean --windowed --onedir
+          --name 门店月度数据整理 --target-arch arm64
+          --osx-bundle-identifier com.local.shopreport
+          --add-data 'data:data'
+          --exclude-module pandas --exclude-module numpy --exclude-module scipy
+          --exclude-module matplotlib --exclude-module PIL main.py
+
+      - name: Run smoke test on packaged app
+        run: python macos_smoke.py 'dist/门店月度数据整理.app/Contents/MacOS/门店月度数据整理'
+
+      - name: Archive app preserving macOS bundle metadata
+        run: ditto -c -k --sequesterRsrc --keepParent 'dist/门店月度数据整理.app' '门店月度数据整理-macOS-arm64.zip'
+
+      - name: Upload Actions artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macOS-Apple-Silicon
+          path: |
+            门店月度数据整理-macOS-arm64.zip
+            Mac使用说明.md
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish to GitHub Release (latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest '门店月度数据整理-macOS-arm64.zip' 'Mac使用说明.md' --clobber
+          else
+            gh release create latest '门店月度数据整理-macOS-arm64.zip' 'Mac使用说明.md' \
+              --title '门店月度数据整理（Mac Apple 芯片版）' \
+              --notes-file 'Mac使用说明.md'
+          fi
